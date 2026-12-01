@@ -53,6 +53,19 @@ def generate(question, results, llm):
     return resp.choices[0].message.content
 
 
+def stream_generate(question, results, llm):
+    """Yield the answer in pieces as the model produces them."""
+    prompt = PROMPT.format(context=build_context(results), question=question)
+    stream = llm.chat.completions.create(
+        model=GEN_MODEL,
+        messages=[{"role": "user", "content": prompt}],
+        stream=True,
+    )
+    for chunk in stream:
+        if chunk.choices and chunk.choices[0].delta.content:
+            yield chunk.choices[0].delta.content
+
+
 def answer(question, pipeline, llm, k=5):
     results = pipeline.retrieve(question, k=k)
     return generate(question, results, llm), results
