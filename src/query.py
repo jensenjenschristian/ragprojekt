@@ -1,44 +1,11 @@
-from src.models import MODELS, DEFAULT_MODEL
-import chromadb
-from sentence_transformers import SentenceTransformer
+"""CLI:  python -m src.query [-r] <question>      (-r = retrieval only, no LLM call)"""
 import os
-#use to silence HF warnings when you've already cached the model locally
-#os.environ["HF_HUB_OFFLINE"] = "1"
-from dotenv import load_dotenv
-from openai import OpenAI
+import sys
 
-load_dotenv()
-llm = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+from src.context import reorder_for_context
+from src.pipeline import Pipeline
 
-cfg = MODELS[DEFAULT_MODEL]
-model = SentenceTransformer(cfg["name"])
-client = chromadb.PersistentClient(path="chroma_db")
-collection = client.get_collection("tender")
-
-def retrieve(question, k=5, where=None):
-    q_vec = model.encode(cfg["query_prefix"] + question,
-                         normalize_embeddings=True)
-    res = collection.query(query_embeddings=[q_vec.tolist()],
-                           n_results=k, where=where or None)
-    out = []
-    for doc, meta, dist in zip(res["documents"][0], res["metadatas"][0],
-                               res["distances"][0]):
-        out.append({
-            "text": doc,
-            "source": meta["source"],
-            "page": meta["page"],
-            "pages": [int(p) for p in meta["pages"].split(",") if p],
-            "section": meta["section"],
-            "delaftale": meta["delaftale"],
-            "distance": dist,
-        })
-    return out
-
-#stage 5
-
-#Brug udelukkende oplysningerne i konteksten nedenfor. Hvis konteksten ikke
-#indeholder svaret, så sig det tydeligt — gæt ikke, og brug ikke din egen viden.
-
+GEN_MODEL = "gpt-5.6-luna"
 
 PROMPT = """Du er en assistent, der svarer på spørgsmål om et dansk udbudsmateriale.
 
@@ -55,55 +22,60 @@ SPØRGSMÅL: {question}
 SVAR:"""
 
 
-def build_context(results):
-    parts = []
-    for r in results:
-        loc = f"{r['source']}, side {r['page']}"
-        if r["section"]:
-            loc += f", {r['section']}"
-        if r["delaftale"]:
-            loc += f", delaftale {r['delaftale']}"
-        parts.append(f"[{loc}]\n{r['text']}")
-    return "\n\n".join(parts)
+def make_llm():
+    from dotenv import load_dotenv      # imported here: retrieval-only use needs no OpenAI
+    from openai import OpenAI
+    load_dotenv()
+    return OpenAI(api_key=os.environ["OPENAI_API_KEY"])
 
-def answer(question, k=5):
-    results = retrieve(question, k=k)
+
+def location(r):
+    loc = f"{r['source']}, side {r['page']}"
+    if r.get("section"):
+        loc += f", {r['section']}"
+    if r.get("delaftale"):
+        loc += f", delaftale {r['delaftale']}"
+    return loc
+
+
+def build_context(results):
+    """results best-first; strongest chunks placed at the edges of the prompt (W3 §10)."""
+    return "\n\n".join(f"[{location(r)}]\n{r['text']}"
+                       for r in reorder_for_context(results))
+
+
+def generate(question, results, llm):
     prompt = PROMPT.format(context=build_context(results), question=question)
     resp = llm.chat.completions.create(
-        model="gpt-5.6-luna",
+        model=GEN_MODEL,
         messages=[{"role": "user", "content": prompt}],
-       # temperature=0,
     )
-    return resp.choices[0].message.content, results
+    return resp.choices[0].message.content
 
-#if __name__ == "__main__":
-#    #question = "Hvor stor en andel af årsværkene skal udgøres af personer under oplæring?"
-#    question = "Hvilke tekniske krav gælder for installationerne?"
-#    for i, r in enumerate(retrieve(question), start=1):
-#        print(f"\n[{i}] {r['source']} side {r['page']}  (distance {r['distance']:.4f})")
-#        print(r["text"][:300].replace("\n", " "))
 
-#Stage 5
+def answer(question, pipeline, llm, k=5):
+    results = pipeline.retrieve(question, k=k)
+    return generate(question, results, llm), results
+
+
+def main(argv):
+    retrieve_only = "-r" in argv
+    question = " ".join(a for a in argv if a != "-r")
+    if not question:
+        sys.exit('usage: python -m src.query [-r] "spørgsmål"')
+
+    pipeline = Pipeline()
+    if retrieve_only:
+        for i, r in enumerate(pipeline.retrieve(question), start=1):
+            print(f"\n[{i}] {location(r)} ({r['score']:.3f})")
+            print(r["text"][:200].replace("\n", " "))
+        return
+
+    text, results = answer(question, pipeline, make_llm())
+    print(f"\n{text}\n\n--- kilder ---")
+    for i, r in enumerate(results, start=1):
+        print(f"[{i}] {location(r)} ({r['score']:.3f})")
+
 
 if __name__ == "__main__":
-    import sys
-
-    args = sys.argv[1:]
-    retrieve_only = "-r" in args
-    question = " ".join(a for a in args if a != "-r")
-
-    if retrieve_only:
-        for r in retrieve(question):
-            loc = f"{r['source']} side {r['page']}"
-            if r["delaftale"]:
-                loc += f" [{r['delaftale']}]"
-            if r["section"]:
-                loc += f" — {r['section'][:40]}"
-            print(f"\n{loc} ({r['distance']:.4f})")
-            print(r["text"][:200].replace("\n", " "))
-    else:
-        text, results = answer(question)
-        print(f"\n{text}\n")
-        print("--- kilder ---")
-        for i, r in enumerate(results, start=1):
-            print(f"[{i}] {r['source']} side {r['page']} ({r['distance']:.4f})")
+    main(sys.argv[1:])
