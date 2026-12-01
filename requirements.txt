@@ -24,6 +24,7 @@ durationpy==0.11
 et_xmlfile==2.0.0
 faiss-cpu==1.15.0
 Faker==40.38.0
+fastapi==0.165.0
 filelock==3.32.4
 filetype==1.2.0
 flatbuffers==25.12.19
