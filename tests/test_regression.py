@@ -14,7 +14,7 @@ SP = {**SPECS, **SPECS_W3}
 @pytest.fixture(scope="module")
 def pipeline():
     from src.pipeline import Pipeline
-    return Pipeline()
+    return Pipeline(include_uploads=False)   # frozen corpus only: uploads can't move the baseline
 
 
 @pytest.mark.slow

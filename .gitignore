@@ -23,3 +23,6 @@ query_wk1.py
 
 cache/
 scratch/
+
+# Documents added at runtime through POST /ingest
+data-uploaded/

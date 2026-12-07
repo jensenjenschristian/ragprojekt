@@ -1,11 +1,14 @@
-# Parsing dependencies — Colab only.
+# Parsing dependencies — Colab environment, Week 2. Kept as a historical record.
 #
-# Docling parsing runs in Google Colab, not locally. Measured peak 1235 MB on a
-# 6-page document with table structure disabled, against ~930 MB available on the
-# Week 1/2 machine. See notes/week2-findings.md §3.
+# Week 2: Docling ran in Colab only. Measured peak 1235 MB on a 6-page document with
+# table structure disabled, against ~930 MB available on the 4 GB machine
+# (notes/week2-findings.md §3). The committed data-parsed/ was produced with these versions.
 #
-# Install these only if you need to re-parse the corpus. The parsed output is
-# committed in data-parsed/, so the main pipeline does not need them.
+# Week 4: Docling now runs locally on the 16 GB machine (peak ~2.0 GB for the whole corpus)
+# and is part of the service (POST /ingest, option B). The versions the service uses are
+# pinned in requirements.txt and are NEWER than the ones below; a local re-parse differs
+# from data-parsed/ (better hyphenation and reading order, see notes/week4-findings.md).
+# Do not install this file into the service venv.
 docling==2.126.0
 docling-core==2.95.0
 docling-ibm-models==4.0.2

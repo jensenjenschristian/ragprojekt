@@ -128,6 +128,7 @@ def load_elements(json_path):
                         st["subsection"] = None
                     else:
                         st["subsection"] = title
+                    walk(node.get("children", []))   # DOCX nests a section's content under its heading
                     continue
             else:
                 continue
@@ -145,6 +146,8 @@ def load_elements(json_path):
                 "delaftale": st["delaftale"],
                 "element_type": label,
             })
+            if ref.startswith("#/texts/"):
+                walk(node.get("children", []))       # e.g. nested list items in DOCX
 
     walk(doc.get("body", {}).get("children", []))
     return out

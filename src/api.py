@@ -1,13 +1,18 @@
 """HTTP service.  Run:  uvicorn src.api:app --reload    Docs: http://localhost:8000/docs"""
 import json
+import shutil
+import tempfile
+import threading
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from src.pipeline import Pipeline, POOL
+from src.parser import ALLOWED, Parser
+from src.pipeline import POOL, Pipeline, next_upload_dir
 from src.query import answer, make_llm, stream_generate
 
 state = {}      # filled once at startup, shared by all requests
@@ -86,3 +91,49 @@ def query_stream(req: QueryRequest):
             yield sse("error", {"message": str(e)})
 
     return StreamingResponse(events(), media_type="text/event-stream")
+
+
+class IngestResponse(BaseModel):
+    source: str
+    chunks_added: int
+    total_chunks: int
+    parse_s: float
+    embed_s: float
+
+
+ingest_lock = threading.Lock()      # one upload at a time; queries are not blocked
+
+
+@app.post("/ingest", response_model=IngestResponse)
+def ingest(file: UploadFile):
+    name = Path(file.filename or "")    # only .stem and .suffix are used: no path from the client
+    if name.suffix.lower() not in ALLOWED:
+        raise HTTPException(415, f"Only {', '.join(sorted(ALLOWED))} files are accepted")
+
+    pipeline = state["pipeline"]
+    with ingest_lock:
+        if name.stem in pipeline.known_sources():
+            raise HTTPException(409, f"'{name.stem}' is already in the corpus")
+        if "parser" not in state:
+            state["parser"] = Parser()  # Docling loads on the first upload, not at startup
+
+        target = next_upload_dir() / f"{name.stem}.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / f"upload{name.suffix.lower()}"
+            with open(src, "wb") as f:
+                shutil.copyfileobj(file.file, f)
+            t = time.perf_counter()
+            state["parser"].to_json(src, target)
+            parse_s = time.perf_counter() - t
+
+        t = time.perf_counter()
+        n = pipeline.add_document(target)
+        embed_s = time.perf_counter() - t
+        if n == 0:
+            shutil.rmtree(target.parent)
+            raise HTTPException(422, "No text found in the document. A scanned PDF needs OCR, "
+                                     "which is switched off.")
+
+    return IngestResponse(source=name.stem, chunks_added=n,
+                          total_chunks=len(pipeline.chunks),
+                          parse_s=round(parse_s, 2), embed_s=round(embed_s, 2))
