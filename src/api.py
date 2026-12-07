@@ -47,6 +47,7 @@ class Source(BaseModel):
 class QueryResponse(BaseModel):
     answer: str
     sources: list[Source]
+    reranker: str                       # "CohereReranker", or "Reranker (fallback)"
     seconds: float
 
 
@@ -61,6 +62,7 @@ def query(req: QueryRequest):
     text, results = answer(req.question, state["pipeline"], state["llm"], k=req.k)
     return QueryResponse(answer=text,
                          sources=[Source(**r) for r in results],
+                         reranker=results[0]["reranker"] if results else "",
                          seconds=round(time.perf_counter() - t, 2))
 
 
@@ -84,7 +86,8 @@ def query_stream(req: QueryRequest):
                     t_first = time.perf_counter() - t0
                 yield sse("token", piece)
 
-            yield sse("done", {"retrieval_s": round(t_retrieval, 2),
+            yield sse("done", {"reranker": results[0]["reranker"] if results else "",
+                               "retrieval_s": round(t_retrieval, 2),
                                "first_token_s": round(t_first, 2) if t_first else None,
                                "total_s": round(time.perf_counter() - t0, 2)})
         except Exception as e:

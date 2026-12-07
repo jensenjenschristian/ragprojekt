@@ -71,3 +71,22 @@ class CohereReranker:
         self.last_latency = time.perf_counter() - t
         CohereReranker._last_call = time.monotonic()
         return [(candidates[r.index], float(r.relevance_score)) for r in resp.results]
+
+
+import logging
+
+log = logging.getLogger(__name__)
+
+
+def rerank_with_fallback(primary, get_fallback, query, chunks, candidates, **kw):
+    """Try the primary reranker; on any error use the fallback.
+
+    get_fallback is a function that returns the fallback reranker, so it is only
+    created (loaded) when actually needed. Returns (ranked, name of the reranker used)."""
+    try:
+        return primary.rerank(query, chunks, candidates, **kw), type(primary).__name__
+    except Exception as e:
+        log.warning("%s failed (%s: %s) - using local fallback",
+                    type(primary).__name__, type(e).__name__, e)
+        fb = get_fallback()
+        return fb.rerank(query, chunks, candidates, **kw), f"{type(fb).__name__} (fallback)"

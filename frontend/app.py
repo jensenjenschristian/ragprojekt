@@ -61,4 +61,4 @@ if st.button("Spørg") and question.strip():
     if got["done"]:
         d = got["done"]
         st.caption(f"Hentning {d['retrieval_s']} s · første ord {d['first_token_s']} s "
-                   f"· i alt {d['total_s']} s")
+                   f"· i alt {d['total_s']} s · {d.get('reranker', '')}")

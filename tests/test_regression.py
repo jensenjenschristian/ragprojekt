@@ -20,7 +20,9 @@ def pipeline():
 @pytest.mark.slow
 @pytest.mark.parametrize("qid", list(EXPECTED))
 def test_rank(pipeline, qid):
-    rank = rank_of(pipeline.retrieve(QS[qid]), SP[qid])
+    results = pipeline.retrieve(QS[qid])
+    assert results[0]["reranker"] == "CohereReranker"   # a fallback would test a different system
+    rank = rank_of(results, SP[qid])
     if qid in NOISE:
         assert rank is not None          # must be found; exact rank is a tie-break
     else:

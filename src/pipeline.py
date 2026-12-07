@@ -1,5 +1,6 @@
 """One retrieval path for CLI, API and tests: dense top-10 -> rerank -> top-k."""
 import os
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +11,7 @@ from src.chunking import chunk_structural
 from src.fingerprint import fingerprint
 from src.models import MODELS
 from src.parse_docling import _is_front_matter, load_corpus, load_elements
+from src.rerank import Reranker, rerank_with_fallback
 from src.retrieve import dense_search
 
 EMBED_KEY = "bge-m3"
@@ -48,6 +50,8 @@ class Pipeline:
             from src.rerank import CohereReranker
             reranker = CohereReranker("rerank-v5.0-pro")
         self.reranker = reranker
+        self._local = None                      # local fallback reranker, loaded on first need
+        self._local_lock = threading.Lock()
 
     # ---------- chunks ----------
 
@@ -121,9 +125,18 @@ class Pipeline:
 
     # ---------- query ----------
 
+    def _local_reranker(self):
+        """bge-reranker-v2-m3 on CPU: ~2 GB, loaded only on the first hosted failure."""
+        with self._local_lock:              # two failing requests at once must not load it twice
+            if self._local is None:
+                self._local = Reranker()
+            return self._local
+
     def retrieve(self, question, k=5):
         q = self.embed.encode(self.cfg["query_prefix"] + question, normalize_embeddings=True)
         candidates = [i for i, _ in dense_search(self.E, q, n=POOL)]
-        ranked = self.reranker.rerank(question, self.chunks, candidates, n=k,
-                                      with_heading=True, with_delaftale=True)
-        return [{**self.chunks[i], "chunk_id": i, "score": s} for i, s in ranked]
+        ranked, used = rerank_with_fallback(self.reranker, self._local_reranker,
+                                            question, self.chunks, candidates, n=k,
+                                            with_heading=True, with_delaftale=True)
+        return [{**self.chunks[i], "chunk_id": i, "score": s, "reranker": used}
+                for i, s in ranked]
